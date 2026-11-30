@@ -7,13 +7,16 @@ Guía operativa y técnica para agentes de IA que colaboren en el desarrollo, ma
 **FluxBlog API** es el motor central de gestión de contenido (Headless CMS) y panel de administración del ecosistema de blogs técnicos de FluxDev. Está construido sobre **Payload CMS 3.0** integrado con **Next.js 15 (App Router)** y respaldado por una base de datos relacional **PostgreSQL**.
 
 - **Propósito:** proveer una API REST/GraphQL y un panel de control para la redacción, edición, versionado, localización multilingüe (español / inglés) y publicación de artículos técnicos, la gestión centralizada de medios multimedia y el control de acceso basado en roles (RBAC).
-- **Dominio en producción:** [https://fluxblog-api.fluxdv.icu/](https://fluxblog-api.fluxdv.icu/)
-- **Documentación interactiva (SwaggerUI):** `https://fluxblog-api.fluxdv.icu/docs`
-- **Especificación OpenAPI 3.0:** `https://fluxblog-api.fluxdv.icu/api/openapi.json`
-- **Panel de administración:** `https://fluxblog-api.fluxdv.icu/admin`
+- **Dominio en producción:** [https://fluxblog-api.liuma.app/](https://fluxblog-api.liuma.app/)
+- **Documentación interactiva (SwaggerUI):** `https://fluxblog-api.liuma.app/docs`
+- **Especificación OpenAPI 3.0:** `https://fluxblog-api.liuma.app/api/openapi.json`
+- **Panel de administración:** `https://fluxblog-api.liuma.app/admin`
 - **Repositorio:** [https://github.com/ivndv/fluxblog-api](https://github.com/ivndv/fluxblog-api)
 
 ## 2. Antes de tocar código
+
+- Lee `docs/diseno-y-arquitectura.md`: capas, colecciones, flujos, seguridad y despliegue.
+- Lee `docs/MODELO.md`: colecciones, relaciones y reglas de contenido.
 
 **CodeGraph** (índice de símbolos del repo): usa `codegraph_explore` (`query`, `maxFiles`, `projectPath`) antes de un grep masivo o de leer varios archivos; devuelve fuente verbatim, rutas de llamada e impacto.
 
@@ -75,9 +78,28 @@ fluxblog-api/
 
 ## 5. Arquitectura y flujo de datos
 
-El modelo de datos se define en tres colecciones de Payload que alimentan el frontend desacoplado.
+| Dimensión | Valor |
+| :--- | :--- |
+| **Tipo de aplicación** | Headless CMS (Payload 3 sobre Next.js 15) |
+| **Arquitectura** | Colecciones Payload + API REST/GraphQL |
+| **Modelo de datos** | Colecciones `Users`, `Posts`, `Media` (roles, i18n, versiones) |
+| **Renderizado** | No aplica (CMS/API) |
+| **Estado** | No aplica (CMS) |
+| **i18n** | Payload localization (`es`/`en`) |
+| **Auth** | Payload Auth (JWT) + RBAC |
+| **Rate limiting** | No aplica (no documentado) |
+| **Validación** | Payload (colecciones) |
+| **Migraciones** | Payload (`src/migrations/`, `payload migrate`) |
 
-### 5.1 Users (`src/collections/Users.ts`)
+### 5.1 Flujo de datos
+
+```text
+Editor → Payload Admin → API REST/GraphQL → fluxblog-ui (build estático) → Cloudflare Pages
+```
+
+### 5.2 Modelo de datos
+
+**Users (`src/collections/Users.ts`):**
 
 - **Autenticación:** habilitada de forma nativa (`auth: true`) con sesiones seguras y hashing.
 - **Roles:** `admin` (acceso total a usuarios y contenidos) y `author` (redactor).
@@ -85,7 +107,7 @@ El modelo de datos se define en tres colecciones de Payload que alimentan el fro
   - Lectura/actualización: los administradores ven y editan todos los usuarios; los autores solo su propio registro.
   - Creación/eliminación y cambio de rol: exclusivo para administradores.
 
-### 5.2 Posts (`src/collections/Posts.ts`)
+**Posts (`src/collections/Posts.ts`):**
 
 - **Localización (i18n):** campos `title`, `slug`, `content` y `excerpt` localizados de forma nativa en español (`es`) e inglés (`en`).
 - **Control de versiones y borradores:** `versions: { drafts: true }` con campo de estado automático `_status` (`draft` / `published`).
@@ -96,7 +118,7 @@ El modelo de datos se define en tres colecciones de Payload que alimentan el fro
 - **Contenido enriquecido:** editor Lexical moderno estructurado en bloques y nodos serializables.
 - **Acceso:** lectura pública (`read: () => true`) para consumo desde el frontend cliente.
 
-### 5.3 Media (`src/collections/Media.ts`)
+**Media (`src/collections/Media.ts`):**
 
 - **MimeTypes permitidos:** `image/png`, `image/jpeg`, `image/webp`, `application/pdf`.
 - **Redimensionamiento automático (Sharp):** `thumbnail` 400x300 px y `medium` 800x600 px.
@@ -112,6 +134,11 @@ El archivo `.env` vive en la raíz del proyecto. Nunca documentar valores reales
 | `DATABASE_URL` | Cadena de conexión a PostgreSQL, tanto en local como en VPS/producción (base `fluxdev-db`). |
 | `SERVER_URL` | URL base del servidor, usada para links absolutos y CORS. |
 | `PORT` | Puerto de escucha local. |
+| `R2_BUCKET` | Bucket de R2. R2 se activa solo si están las cinco variables `R2_*`. |
+| `R2_ACCESS_KEY_ID` | Credencial de acceso a R2. |
+| `R2_SECRET_ACCESS_KEY` | Secreto de acceso a R2. |
+| `R2_ENDPOINT` | Endpoint S3 compatible de R2. |
+| `R2_PUBLIC_URL` | URL pública de los archivos subidos. |
 
 ## 7. Comandos
 
@@ -149,6 +176,18 @@ bun run lint
 
 ## 8. Convenciones y reglas críticas
 
+### 8.1 Ejecución de checks
+
+- No ejecutar tests ni linter de forma reactiva tras cada cambio; acumula los cambios y corre todo una sola vez al final.
+
+### 8.2 Estilo de código
+
+- Español en código, comentarios y documentación.
+- Tipado estricto: sin `any`; interfaces explícitas.
+- Comentarios de una línea explicando el *por qué*.
+
+### 8.3 Reglas de negocio y seguridad
+
 1. **Commit y push:** prohibido ejecutar `git commit` o `git push` sin autorización explícita del usuario.
 2. **No actualizar Next.js a la versión 16 a ciegas:** Payload CMS 3.x depende estrictamente del ecosistema de Next.js 15 (`^15.x`). Subir a Next 16 provoca fallos de compilación con `@next/env` y el App Router.
 3. **No desincronizar versiones de Payload:** todos los paquetes `@payloadcms/*` y el paquete `payload` deben mantener la misma versión exacta (actualmente `3.92.1`).
@@ -161,3 +200,10 @@ bun run lint
 - **Ramas:** todo el desarrollo se realiza en `develop`; el merge a `main` solo se hace con aprobación explícita.
 - **Mensajes:** Conventional Commits en minúsculas y en español (`feat: ...`, `fix: ...`, `chore: ...`, `docs: ...`).
 - **Despliegue:** imagen definida en `Dockerfile` y orquestada con `docker-compose.yml` mediante Dokploy sobre un VPS Linux; los workflows de `.github/` cubren integración y pruebas continuas.
+
+## 10. CI/CD
+
+- **Disparadores:** `push` y `pull_request` a `main`/`develop`; `concurrency` con cancelación de ejecuciones previas.
+- **Jobs (`.github/workflows/ci-cd.yml`):** `lint` → `test` → `deploy`.
+  - `deploy` dispara el webhook de **Dokploy** por HTTPS con un Service Token de Cloudflare Access (sin SSH), solo en `push` a `main` y con todo verde.
+- **Escaneo de secretos:** `gitleaks` (workflow reutilizable `ivndv/.github`).
